@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { HistoryButtons } from './HistoryButtons.jsx';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
@@ -28,14 +29,11 @@ export function Header() {
 
   return (
     <header className="app-header">
+      <HistoryButtons />
       <Link className="brand" to="/">
         <span className="brand-mark" aria-hidden="true">PL</span>
         <span className="brand-name">{t('appName')}</span>
       </Link>
-      <div className="document-meta" aria-label={t('sampleFile')}>
-        <span className="meta-divider" aria-hidden="true" />
-        <span>{t('sampleFile')}</span>
-      </div>
       <div className="header-controls">
         <label className="select-label">
           <span>{t('readingLevel')}</span>

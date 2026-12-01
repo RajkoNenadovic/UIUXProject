@@ -16,6 +16,16 @@ const makeDocs = () => [
   { ...baseDoc, id: 5, title: 'Čitanje brojila', doc_type: 'other', page_count: 1 }
 ];
 
+const demoSentences = [
+  { id: 1, position: 1, section_ref: '§7.1', original_text: 'The Tenant shall remit the Rent by the fifth day.', plain_text: 'Pay your rent by the 5th.', confidence: 0.98, status: 'match', uncertain_reason: null },
+  { id: 2, position: 2, section_ref: '§9.1', original_text: 'The Landlord may enter upon reasonable notice.', plain_text: 'The landlord can come in after reasonable notice.', confidence: 0.61, status: 'uncertain', uncertain_reason: '“reasonable” is not defined.' },
+  { id: 3, position: 3, section_ref: '§9.2', original_text: 'Ovo nije engleski tekst.', plain_text: '', confidence: 0, status: 'skipped', uncertain_reason: 'Only English text is rewritten.' }
+];
+const demoActions = [
+  { id: 1, document_id: 1, kind: 'must', title: 'Pay your rent', deadline: 'by the 5th day of each month', consequence: 'A 5% fee can be added.', source_ref: '§7.1', done: 0 },
+  { id: 2, document_id: 1, kind: 'can', title: 'Get your deposit back', deadline: null, consequence: null, source_ref: '§11.3', done: 0 }
+];
+
 const ana = { id: 1, email: 'ana@example.com', display_name: 'Ana Horvat', role: 'adult', onboarded: true, locale: 'en', reading_level: 6 };
 
 let state;
@@ -53,7 +63,9 @@ function installBackend(overrides = {}) {
     }
     if (!state.user) return json(401, { error: { code: 'UNAUTHENTICATED' } });
     if (method === 'GET' && path === '/documents') return json(200, { documents: state.docs });
-    if (method === 'GET' && (m = path.match(/^\/documents\/(\d+)$/))) { const d = state.docs.find((x) => x.id === Number(m[1])); return d ? json(200, { document: d, sentences: [{ confidence: 0.9, status: 'match' }, { confidence: 0.6, status: 'uncertain' }], actions: [] }) : json(404, { error: { code: 'NOT_FOUND' } }); }
+    if (method === 'GET' && (m = path.match(/^\/documents\/(\d+)$/))) { const d = state.docs.find((x) => x.id === Number(m[1])); return d ? json(200, { document: d, sentences: state.sentences ?? demoSentences, actions: state.actions ?? demoActions }) : json(404, { error: { code: 'NOT_FOUND' } }); }
+    if (method === 'POST' && (m = path.match(/^\/documents\/(\d+)\/process$/))) { state.sentences = demoSentences; return json(200, { document: state.docs.find((x) => x.id === Number(m[1])), processed: 1 }); }
+    if (method === 'PUT' && (m = path.match(/^\/documents\/(\d+)\/actions\/(\d+)$/))) { if (state.failActions) return json(500, { error: { code: 'INTERNAL_ERROR' } }); const a = demoActions.find((x) => x.id === Number(m[2])); a.done = body.done ? 1 : 0; return json(200, { action: a }); }
     if (method === 'DELETE' && (m = path.match(/^\/documents\/(\d+)$/))) { state.docs = state.docs.filter((x) => x.id !== Number(m[1])); return json(204); }
     if (method === 'POST' && path === '/documents') { const d = { ...baseDoc, id: 99, title: body.title, doc_type: body.doc_type, page_count: 1 }; state.docs = [d, ...state.docs]; return json(201, { document: d }); }
     if (method === 'GET' && path === '/settings') return json(200, { settings: state.settings });
@@ -216,8 +228,117 @@ describe('document not found (screen 10)', () => {
   });
   it('loads a real document into the document screen', async () => {
     await renderApp('/documents/1/summary');
-    expect(await screen.findByRole('heading', { level: 1, name: 'TL;DR executive summary' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Summary' })).toBeTruthy();
     expect(screen.getByText('Lease_Agreement_2026')).toBeTruthy();
+  });
+});
+
+describe('document views (no placeholder screens)', () => {
+  beforeEach(() => { demoActions.forEach((a) => { a.done = 0; }); });
+  it('the old placeholder text is gone from every view', async () => {
+    for (const view of ['summary', 'reader', 'focus', 'actions', 'export']) {
+      await renderApp(`/documents/1/${view}`);
+      await screen.findByRole('heading', { level: 1 });
+      expect(screen.queryByText(/next implementation phase/)).toBeNull();
+      cleanup();
+    }
+  });
+  it('summary shows main points, things to do and what to check', async () => {
+    await renderApp('/documents/1/summary');
+    expect(await screen.findByText('Pay your rent by the 5th.')).toBeTruthy();
+    expect(screen.getByText('Pay your rent')).toBeTruthy();
+    expect(screen.getByText(/“reasonable” is not defined\./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'See all actions and rights' }).getAttribute('href')).toBe('/documents/1/actions');
+    const original = screen.getByRole('region', { name: 'Original document' });
+    expect(original.textContent).toContain('The Tenant shall remit the Rent by the fifth day.');
+    expect(original.textContent).toContain('Ovo nije engleski tekst.');
+  });
+  it('reader shows the real sentences of this document, not a fixed sample', async () => {
+    await renderApp('/documents/1/reader');
+    expect(await screen.findByText('The Tenant shall remit the Rent by the fifth day.')).toBeTruthy();
+    expect(screen.getByText('The landlord can come in after reasonable notice.')).toBeTruthy();
+    expect(screen.getByText(/This sentence was not rewritten\./)).toBeTruthy();
+    expect(screen.queryByText(/Lease_Agreement_2026\.pdf/)).toBeNull();
+  });
+  it('reader explains how it was checked and does not claim AI', async () => {
+    const user = userEvent.setup();
+    await renderApp('/documents/1/reader');
+    await screen.findByText(/Automatic rewrite/);
+    expect(screen.queryByText(/AI-generated/)).toBeNull();
+    await user.click(screen.getByText('How was this checked?'));
+    expect(screen.getByText(/not legal advice/i)).toBeTruthy();
+  });
+  it('focus mode steps through sentences one at a time', async () => {
+    const user = userEvent.setup();
+    await renderApp('/documents/1/focus');
+    expect(await screen.findByText('Pay your rent by the 5th.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Previous' }).disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('The landlord can come in after reasonable notice.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('Ovo nije engleski tekst.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Next' }).disabled).toBe(true);
+  });
+  it('actions can be ticked and are saved', async () => {
+    const user = userEvent.setup();
+    await renderApp('/documents/1/actions');
+    const box = await screen.findByRole('checkbox', { name: /Pay your rent/ });
+    await user.click(box);
+    await waitFor(() => expect(state.calls).toContain('PUT /documents/1/actions/1'));
+    expect(box.checked).toBe(true);
+    expect(screen.getByText('When: by the 5th day of each month')).toBeTruthy();
+  });
+  it('a failed save puts the checkbox back and says so', async () => {
+    const user = userEvent.setup();
+    state.failActions = true;
+    await renderApp('/documents/1/actions');
+    const box = await screen.findByRole('checkbox', { name: /Pay your rent/ });
+    await user.click(box);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(box.checked).toBe(false);
+  });
+  it('export previews the plain text and can include the original', async () => {
+    const user = userEvent.setup();
+    await renderApp('/documents/1/export');
+    const preview = await screen.findByLabelText('Preview');
+    expect(preview.value).toContain('Pay your rent by the 5th.');
+    expect(preview.value).not.toContain('The Tenant shall remit');
+    await user.click(screen.getByRole('radio', { name: 'Original and plain language' }));
+    expect(screen.getByLabelText('Preview').value).toContain('The Tenant shall remit the Rent by the fifth day.');
+  });
+  it('a document with no sentences yet offers to create them', async () => {
+    state.sentences = [];
+    await renderApp('/documents/1/reader');
+    expect(await screen.findByRole('button', { name: 'Make the plain version' })).toBeTruthy();
+  });
+  it('offers to make a plain version for a document that has none yet', async () => {
+    const user = userEvent.setup();
+    state.sentences = [{ id: 9, position: 1, section_ref: '#1', original_text: 'The Tenant shall pay.', plain_text: '', confidence: 0, status: 'skipped', uncertain_reason: null }];
+    await renderApp('/documents/1/summary');
+    await user.click(await screen.findByRole('button', { name: 'Make the plain version' }));
+    await waitFor(() => expect(state.calls).toContain('POST /documents/1/process'));
+  });
+});
+
+describe('back and forward buttons', () => {
+  it('start disabled, then step back and forward through the pages visited', async () => {
+    const user = userEvent.setup();
+    await renderApp('/');
+    const back = await screen.findByRole('button', { name: 'Back' });
+    const forward = screen.getByRole('button', { name: 'Forward' });
+    expect(back.disabled).toBe(true);
+    expect(forward.disabled).toBe(true);
+    await user.click(await screen.findByRole('link', { name: /Open Lease_Agreement_2026/ }));
+    await screen.findByRole('heading', { level: 1, name: 'Summary' });
+    expect(back.disabled).toBe(false);
+    expect(forward.disabled).toBe(true);
+    await user.click(back);
+    await screen.findByRole('heading', { level: 1, name: 'Documents' });
+    expect(back.disabled).toBe(true);
+    expect(forward.disabled).toBe(false);
+    await user.click(forward);
+    await screen.findByRole('heading', { level: 1, name: 'Summary' });
+    expect(forward.disabled).toBe(true);
   });
 });
 

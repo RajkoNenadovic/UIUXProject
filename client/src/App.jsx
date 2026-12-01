@@ -6,7 +6,6 @@ import { AuthShell } from './components/AuthShell.jsx';
 import { RequireAuth } from './components/RequireAuth.jsx';
 import { DocumentsPage } from './pages/DocumentsPage.jsx';
 import { DocumentScreenPage } from './pages/DocumentScreenPage.jsx';
-import { ReaderPage } from './pages/ReaderPage.jsx';
 import { GlossaryPage } from './pages/GlossaryPage.jsx';
 import { SettingsPage } from './pages/SettingsPage.jsx';
 import { HelpPage } from './pages/HelpPage.jsx';
@@ -45,7 +44,6 @@ export function App() {
             <Route path="/glossary" element={<GlossaryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/help" element={<HelpPage />} />
-            <Route path="/documents/:id/reader" element={<ReaderPage />} />
             <Route path="/documents/:id/:view" element={<DocumentScreenPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

@@ -2,6 +2,9 @@ import { useTranslation } from 'react-i18next';
 
 export function ConfidenceBadge({ confidence, status }) {
   const { i18n, t } = useTranslation();
+  if (status === 'skipped') {
+    return <span className="reader-confidence reader-confidence-skipped">{t('doc.notRewritten')}</span>;
+  }
   const value = new Intl.NumberFormat(i18n.language, {
     style: 'percent',
     maximumFractionDigits: 0

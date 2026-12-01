@@ -1,10 +1,16 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { Button } from '../components/Button.jsx';
 import { Badge } from '../components/Badge.jsx';
 import { ConfidenceBadge } from '../components/ConfidenceBadge.jsx';
 import { StateView } from '../components/StateView.jsx';
-import { isOfflineError } from '../lib/api.js';
+import { SplitReader } from '../components/reader/SplitReader.jsx';
+import { ActionsView } from '../components/views/ActionsView.jsx';
+import { ExportView } from '../components/views/ExportView.jsx';
+import { FocusView } from '../components/views/FocusView.jsx';
+import { SummaryView } from '../components/views/SummaryView.jsx';
+import { api, errorMessage, isOfflineError } from '../lib/api.js';
+import { isPending, toReaderSentence } from '../lib/documentView.js';
 import { useFetch } from '../lib/useFetch.js';
 import { usePageTitle } from '../lib/usePageTitle.js';
 
@@ -23,9 +29,12 @@ export function DocumentScreenPage() {
   const { id } = useParams();
   const location = useLocation();
   const current = location.pathname.split('/').pop();
-  const screenKey = screenKeys[current] || screenKeys.summary;
+  const view = routes.includes(current) ? current : 'summary';
+  const screenKey = screenKeys[view];
   const { data, error, loading, reload } = useFetch(`/documents/${id}`);
   const doc = data?.document;
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState('');
 
   usePageTitle(doc ? `${doc.title} – ${t(screenKey)}` : t(screenKey));
 
@@ -67,10 +76,35 @@ export function DocumentScreenPage() {
     );
   }
 
-  const scored = (data.sentences ?? []).filter((sentence) => sentence.status !== 'skipped');
+  const rows = data.sentences ?? [];
+  const sentences = rows.map(toReaderSentence);
+  const actions = data.actions ?? [];
+  const scored = rows.filter((sentence) => sentence.status !== 'skipped');
   const averageConfidence = scored.length
     ? scored.reduce((sum, sentence) => sum + sentence.confidence, 0) / scored.length
     : null;
+  const pending = rows.length === 0 || rows.some(isPending);
+
+  const makePlain = async () => {
+    setWorking(true);
+    setProblem('');
+    try {
+      await api(`/documents/${id}/process`, { method: 'POST' });
+      reload();
+    } catch (failure) {
+      setProblem(errorMessage(t, failure));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  let body;
+  if (rows.length === 0) body = null;
+  else if (view === 'reader') body = <SplitReader key={id} sentences={sentences} pageCount={doc.page_count} />;
+  else if (view === 'focus') body = <FocusView key={id} sentences={sentences} />;
+  else if (view === 'actions') body = <ActionsView key={`${id}-${actions.length}`} id={id} actions={actions} onChanged={reload} />;
+  else if (view === 'export') body = <ExportView doc={doc} sentences={sentences} actions={actions} />;
+  else body = <SummaryView id={id} doc={doc} sentences={sentences} actions={actions} />;
 
   return (
     <section className="page screen-page" aria-labelledby="screen-title">
@@ -87,16 +121,22 @@ export function DocumentScreenPage() {
         ) : null}
       </div>
       <nav className="view-tabs" aria-label={t('documentNavigation')}>
-        {routes.map((route) => <Link className={route === current ? 'active' : ''} key={route} to={`/documents/${id}/${route}`}>{t(`route${route[0].toUpperCase()}${route.slice(1)}`)}</Link>)}
+        {routes.map((route) => (
+          <Link className={route === view ? 'active' : ''} aria-current={route === view ? 'page' : undefined} key={route} to={`/documents/${id}/${route}`}>
+            {t(`route${route[0].toUpperCase()}${route.slice(1)}`)}
+          </Link>
+        ))}
       </nav>
-      <div className="placeholder-panel">
-        <p className="placeholder-number" aria-hidden="true">0{routes.indexOf(current) + 1}</p>
-        <div>
-          <h2>{t(screenKey)}</h2>
-          <p>{t('screenPlaceholder')}</p>
-          <Button variant="primary">{t('openView', { view: t(screenKey) })}</Button>
+      {pending ? (
+        <div className="view-card pending-card">
+          <p>{t('doc.pending')}</p>
+          <button type="button" className="button button-primary" onClick={makePlain} disabled={working}>
+            {working ? t('doc.making') : t('doc.makePlain')}
+          </button>
+          {problem ? <p className="form-error" role="alert">{problem}</p> : null}
         </div>
-      </div>
+      ) : null}
+      {body}
     </section>
   );
 }
