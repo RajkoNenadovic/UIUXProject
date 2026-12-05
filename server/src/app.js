@@ -20,6 +20,6 @@ app.use('/api/documents', documentsRouter);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(port, () => {
+app.listen(port, '127.0.0.1', () => {
   console.log(`Plain Language Layer API listening on http://localhost:${port}`);
 });
